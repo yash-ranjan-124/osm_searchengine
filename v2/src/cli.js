@@ -1,13 +1,16 @@
 import aliases from '../examples/aliases.json' with { type: 'json' };
 import { miniLM } from './encoder.js';
-import { ingest, search } from './catalog.js';
+import { ingest, search } from './catalog.ts';
+import { postgres } from './postgres.ts';
 import { sqlite } from './storage.js';
 import { mappedBatch, osmExtract } from './readers.js';
-import { server } from './server.js';
+import { server } from './server.ts';
 
 const [cmd, format, source, file, mapping] = process.argv.slice(2);
 const readers = { osm: osmExtract, proto: mappedBatch };
-const db = sqlite(process.env.PLACES_DB ?? 'places.sqlite');
+const db = process.env.DATABASE_URL
+  ? postgres(process.env.DATABASE_URL)
+  : sqlite(process.env.PLACES_DB ?? 'places.sqlite');
 const encoder = await miniLM();
 try {
   if (cmd === 'demo') {
@@ -26,13 +29,14 @@ try {
   if (cmd !== 'import') {
     const port = Number(process.env.PORT ?? 3100);
     const app = server((params) => search(db, encoder, params, aliases));
-    app.listen(port, '127.0.0.1', () => console.log('Map: http://127.0.0.1:' + port));
-    const stop = () => app.close();
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
-    await new Promise((resolve, reject) => app.once('close', resolve).once('error', reject));
+    console.log('Map:', await app.listen({ port, host: process.env.HOST ?? '127.0.0.1' }));
+    await new Promise((resolve) => {
+      process.once('SIGINT', resolve);
+      process.once('SIGTERM', resolve);
+    });
+    await app.close();
   }
 } finally {
-  db.close();
+  await db.close();
   await encoder.close();
 }

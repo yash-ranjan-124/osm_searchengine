@@ -1,0 +1,91 @@
+import pg from 'pg';
+import type { Feature, RequestPlan, Collection, Put } from './contracts.ts';
+
+type Run = (sql: string, values: unknown[]) => Promise<{ rows: Record<string, any>[] }>;
+type Transaction = <T>(work: (run: Run) => Promise<T>) => Promise<T>;
+const upsert = `INSERT INTO open_places(id,source,feature,geom,body,embedding,model)
+ VALUES ($1,$2,$3,ST_SetSRID(ST_GeomFromGeoJSON($4::text),4326),$5,$6::vector,$7)
+ ON CONFLICT(id) DO UPDATE SET feature=excluded.feature,geom=excluded.geom,
+ body=excluded.body,embedding=excluded.embedding,model=excluded.model`;
+
+export function repository(run: Run, transaction: Transaction) {
+  return {
+    transaction<T>(work: (put: Put) => Promise<T>) {
+      return transaction((exec) =>
+        work(async (f, text, v, version) => {
+          await exec(upsert, [
+            f.id,
+            f.properties.source,
+            JSON.stringify(f),
+            JSON.stringify(f.geometry),
+            text,
+            JSON.stringify([...v]),
+            version,
+          ]);
+        }),
+      );
+    },
+    async rank(p: RequestPlan): Promise<Collection> {
+      const args: unknown[] = [];
+      const bind = (value: unknown) => '$' + args.push(value);
+      const filters: string[] = [];
+      if (p.source !== null) filters.push('source=' + bind(p.source));
+      if (p.box) filters.push('geom && ST_MakeEnvelope(' + p.box.map(bind).join(',') + ',4326)');
+      const where = filters.length ? filters.join(' AND ') : 'TRUE';
+      let sql: string;
+      if (!p.q) {
+        sql = `SELECT feature,count(*) over() AS matched FROM open_places WHERE ${where} ORDER BY id LIMIT ${bind(p.limit)}`;
+      } else {
+        const parts: string[] = [];
+        if (p.mode !== 'semantic') {
+          const text = bind(p.effective),
+            name = "(feature #>> '{properties,name}')";
+          const ts = "plainto_tsquery('simple'," + text + ')';
+          parts.push(`SELECT id, ts_rank(terms,${ts})+similarity(${name},${text})+
+         CASE WHEN lower(${name})=lower(${text}) THEN 2 ELSE 0 END AS score
+         FROM open_places WHERE ${where} AND (terms @@ ${ts} OR ${name} % ${text})`);
+        }
+        if (p.query) {
+          const distance = '(embedding <=> ' + bind(JSON.stringify([...p.query])) + '::vector)';
+          parts.push(`SELECT id,1-${distance} AS score FROM open_places
+         WHERE ${where} AND model=${bind(p.version)} AND ${distance}<=0.75`);
+        }
+        sql = `WITH hits AS (${parts.join(' UNION ALL ')}),
+       ranked AS (SELECT id,sum(score) AS score FROM hits GROUP BY id)
+       SELECT feature, score, count(*) over() AS matched FROM ranked JOIN open_places USING(id)
+       ORDER BY score DESC,id LIMIT ${bind(p.limit)}`;
+      }
+      const { rows } = await run(sql, args);
+      return {
+        type: 'FeatureCollection',
+        matched: Number(rows[0]?.matched ?? 0),
+        query: p.effective,
+        features: rows.map((r) =>
+          r.score == null ? (r.feature as Feature) : { ...r.feature, score: Number(r.score) },
+        ),
+      };
+    },
+  };
+}
+
+export function postgres(connectionString: string) {
+  const pool = new pg.Pool({ connectionString });
+  const repo = repository(
+    (sql, args) => pool.query(sql, args),
+    async (work) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const result = await work((sql, args) => client.query(sql, args));
+        await client.query('COMMIT');
+        return result;
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+  );
+  return { ...repo, close: () => pool.end() };
+}

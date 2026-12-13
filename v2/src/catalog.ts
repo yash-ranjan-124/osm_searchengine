@@ -1,10 +1,17 @@
-const position = (p) =>
+import type { Feature, Encoder, Writer, Reader, Collection } from './contracts.ts';
+type Entry = {
+  id: string | number;
+  name: string;
+  props?: Record<string, unknown>;
+  geometry: Feature['geometry'];
+};
+const position = (p: unknown) =>
   Array.isArray(p) &&
   p.length === 2 &&
   p.every(Number.isFinite) &&
   Math.abs(p[0]) <= 180 &&
   Math.abs(p[1]) <= 90;
-function validGeometry({ type, coordinates: c }) {
+function validGeometry({ type, coordinates: c }: Feature['geometry']) {
   if (type === 'Point') return position(c);
   if (!Array.isArray(c)) return false;
   if (type === 'LineString') return c.length >= 2 && c.every(position);
@@ -16,12 +23,12 @@ function validGeometry({ type, coordinates: c }) {
         Array.isArray(r) &&
         r.length >= 4 &&
         r.every(position) &&
-        r[0].every((x, i) => x === r.at(-1)[i]),
+        r[0].every((x: number, i: number) => x === r.at(-1)[i]),
     )
   );
 }
 
-export function normalize(source, { id, name, props = {}, geometry }) {
+export function normalize(source: string, { id, name, props = {}, geometry }: Entry): Feature {
   if (!(typeof id === 'string' || Number.isSafeInteger(id)) || !String(id).trim())
     throw Error('Missing or invalid ID');
   if (typeof name !== 'string' || !name.trim()) throw Error('Missing name for ' + id);
@@ -34,7 +41,12 @@ export function normalize(source, { id, name, props = {}, geometry }) {
   };
 }
 
-export async function ingest(source, records, writer, encoder) {
+export async function ingest(
+  source: string,
+  records: AsyncIterable<Entry> | Iterable<Entry>,
+  writer: Writer,
+  encoder: Encoder,
+) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(source)) throw Error('Invalid dataset name');
   return writer.transaction(async (put) => {
     let count = 0;
@@ -53,11 +65,11 @@ export async function ingest(source, records, writer, encoder) {
   });
 }
 
-const tokens = (text) => text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+const tokens = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
 export class InputError extends Error {}
 
 // Literal token matches only. The semantic mode always runs on the raw query.
-function expand(q, aliases) {
+function expand(q: string, aliases: Record<string, string>) {
   let text = ' ' + tokens(q).join(' ') + ' ';
   for (const [phrase, translation] of Object.entries(aliases).sort(([a], [b]) => b.length - a.length)) {
     text = text.replaceAll(' ' + phrase + ' ', () => ' ' + translation + ' ');
@@ -65,7 +77,12 @@ function expand(q, aliases) {
   return text.trim() || q;
 }
 
-export async function search(reader, encoder, params, aliases = {}) {
+export async function search(
+  reader: Reader,
+  encoder: Encoder,
+  params: URLSearchParams,
+  aliases: Record<string, string> = {},
+): Promise<Collection> {
   const q = (params.get('q') ?? '').trim(),
     mode = params.get('mode') ?? 'hybrid';
   const limit = Number(params.get('limit') ?? 30);
@@ -91,6 +108,17 @@ export async function search(reader, encoder, params, aliases = {}) {
   const effective = mode === 'hybrid' ? expand(q, aliases) : q;
   const terms = [...new Set(tokens(effective))];
   const query = q && mode !== 'keyword' ? await encoder.encode(effective) : null;
+  if ('rank' in reader)
+    return reader.rank({
+      source: params.get('source'),
+      box: bounds?.map(Number),
+      q,
+      effective,
+      mode,
+      limit,
+      query,
+      version: encoder.version,
+    });
   const results = [];
   for (const row of reader.candidates(params.get('source'), bounds?.map(Number))) {
     const { feature, text, vector, version } = row;

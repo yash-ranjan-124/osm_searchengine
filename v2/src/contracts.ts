@@ -1,0 +1,39 @@
+export type Feature = {
+  type: 'Feature';
+  id: string;
+  properties: { source: string; name: string; [key: string]: unknown };
+  geometry: { type: string; coordinates: unknown };
+  score?: number;
+};
+export type Encoder = { version: string; encode(text: string): Promise<Float32Array> };
+export type Put = (
+  feature: Feature,
+  text: string,
+  vector: Float32Array,
+  version: string,
+) => Promise<void> | void;
+export type Writer = { transaction<T>(work: (put: Put) => Promise<T>): Promise<T> };
+export type RequestPlan = {
+  source: string | null;
+  box?: number[];
+  q: string;
+  effective: string;
+  mode: string;
+  limit: number;
+  query: Float32Array | null;
+  version: string;
+};
+export type Collection = {
+  type: 'FeatureCollection';
+  features: Feature[];
+  matched: number;
+  query: string;
+};
+export type Reader =
+  | { rank(plan: RequestPlan): Promise<Collection> }
+  | {
+      candidates(
+        source: string | null,
+        box?: number[],
+      ): Iterable<{ feature: Feature; text: string; vector: Float32Array; version: string }>;
+    };

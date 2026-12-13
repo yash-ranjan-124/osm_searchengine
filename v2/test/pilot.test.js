@@ -1,11 +1,11 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+
 import { miniLM } from '../src/encoder.js';
-import { ingest, normalize, search } from '../src/catalog.js';
+import { ingest, normalize, search } from '../src/catalog.ts';
 import { sqlite } from '../src/storage.js';
 import { mappedBatch, osmExtract } from '../src/readers.js';
-import { server } from '../src/server.js';
+import { server } from '../src/server.ts';
 import aliases from '../examples/aliases.json' with { type: 'json' };
 
 const db = sqlite(':memory:');
@@ -83,10 +83,9 @@ test('binary OSM PBF resolves named points, open ways and areas', async () => {
   assert.equal(data.features[1].geometry.coordinates[0].length, 4);
 });
 test('loopback HTTP returns GeoJSON and rejects invalid filters', async (t) => {
-  const app = server(find).listen(0, '127.0.0.1');
-  await once(app, 'listening');
+  const app = server(find);
+  const url = (await app.listen({ port: 0, host: '127.0.0.1' })) + '/v2/search?';
   t.after(() => app.close());
-  const url = 'http://127.0.0.1:' + app.address().port + '/v2/search?';
   const res = await fetch(url + 'q=fix+my+bike&source=demo');
   assert.match(res.headers.get('content-type'), /geo\+json/);
   assert.equal((await res.json()).features[0].id, 'demo:06');
