@@ -12,7 +12,12 @@ export type Put = (
   vector: Float32Array,
   version: string,
 ) => Promise<void> | void;
-export type Writer = { transaction<T>(work: (put: Put) => Promise<T>): Promise<T> };
+export type Work<T> = (
+  put: Put,
+  remove: (id: string) => void | Promise<void>,
+  unchanged: (id: string, text: string, version: string, feature: Feature) => boolean | Promise<boolean>,
+) => Promise<T>;
+export type Writer = { transaction<T>(work: Work<T>): Promise<T> };
 export type RequestPlan = {
   source: string | null;
   box?: number[];

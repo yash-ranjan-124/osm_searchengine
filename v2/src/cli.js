@@ -6,8 +6,9 @@ import { sqlite } from './storage.js';
 import { mappedBatch, osmExtract } from './readers.js';
 import { server } from './server.ts';
 
+import { largeOsm, changes, ingestChunks } from './streams.js';
 const [cmd, format, source, file, mapping] = process.argv.slice(2);
-const readers = { osm: osmExtract, proto: mappedBatch };
+const readers = { osm: osmExtract, proto: mappedBatch, 'osm-large': largeOsm, changes };
 const db = process.env.DATABASE_URL
   ? postgres(process.env.DATABASE_URL)
   : sqlite(process.env.PLACES_DB ?? 'places.sqlite');
@@ -20,7 +21,8 @@ try {
     );
   } else if (cmd === 'import' && Object.hasOwn(readers, format) && source && file) {
     const records = readers[format](file, mapping);
-    console.log('Records processed:', await ingest(source, records, db, encoder));
+    const load = ['changes', 'osm-large'].includes(format) ? ingestChunks : ingest;
+    console.log('Records processed:', await load(source, records, db, encoder));
   } else if (cmd !== 'serve') {
     throw Error(
       'Usage: npm run import -- proto DATASET file.pb mapping.json | osm DATASET file.osm.pbf',

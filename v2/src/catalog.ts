@@ -1,5 +1,7 @@
 import type { Feature, Encoder, Writer, Reader, Collection } from './contracts.ts';
+type Change = Entry | { op: 'delete'; id: string | number };
 type Entry = {
+  op?: 'upsert';
   id: string | number;
   name: string;
   props?: Record<string, unknown>;
@@ -11,9 +13,11 @@ const position = (p: unknown) =>
   p.every(Number.isFinite) &&
   Math.abs(p[0]) <= 180 &&
   Math.abs(p[1]) <= 90;
-function validGeometry({ type, coordinates: c }: Feature['geometry']) {
+function validGeometry({ type, coordinates: c }: Feature['geometry']): boolean {
   if (type === 'Point') return position(c);
   if (!Array.isArray(c)) return false;
+  if (type === 'MultiPolygon')
+    return c.length > 0 && c.every((coordinates) => validGeometry({ type: 'Polygon', coordinates }));
   if (type === 'LineString') return c.length >= 2 && c.every(position);
   return (
     type === 'Polygon' &&
@@ -43,21 +47,32 @@ export function normalize(source: string, { id, name, props = {}, geometry }: En
 
 export async function ingest(
   source: string,
-  records: AsyncIterable<Entry> | Iterable<Entry>,
+  records: AsyncIterable<Change> | Iterable<Change>,
   writer: Writer,
   encoder: Encoder,
 ) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(source)) throw Error('Invalid dataset name');
-  return writer.transaction(async (put) => {
+  return writer.transaction(async (put, remove, unchanged) => {
     let count = 0;
     for await (const record of records) {
+      if (record.op === 'delete') {
+        if (
+          !(typeof record.id === 'string' || Number.isSafeInteger(record.id)) ||
+          !String(record.id).trim()
+        )
+          throw Error('Invalid delete id');
+        await remove(source + ':' + String(record.id).trim());
+        count++;
+        continue;
+      }
       const feature = normalize(source, record);
       const { source: ignored, name, ...attributes } = feature.properties;
       const text = [
         name,
         ...Object.values(attributes).map((v) => (typeof v === 'object' ? JSON.stringify(v) : v)),
       ].join(' ');
-      await put(feature, text, await encoder.encode(text), encoder.version);
+      if (!(await unchanged(feature.id, text, encoder.version, feature)))
+        await put(feature, text, await encoder.encode(text), encoder.version);
       count++;
     }
     if (!count) throw Error('No supported features');
