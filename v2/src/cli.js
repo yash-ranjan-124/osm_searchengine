@@ -1,38 +1,37 @@
-import aliases from '../examples/aliases.json' with { type: 'json' };
-import { miniLM } from './encoder.js';
-import { ingest, search } from './catalog.js';
-import { sqlite } from './storage.js';
-import { mappedBatch, osmExtract } from './readers.js';
-import { server } from './server.js';
+import { openCatalog } from './engine.js';
+import { server } from './server.ts';
 
-const [cmd, format, source, file, mapping] = process.argv.slice(2);
-const readers = { osm: osmExtract, proto: mappedBatch };
-const db = sqlite(process.env.PLACES_DB ?? 'places.sqlite');
-const encoder = await miniLM();
+const [cmd, ...args] = process.argv.slice(2);
+if (!['demo', 'serve', 'import'].includes(cmd)) throw Error('Choose demo, serve or import');
+const catalog = await openCatalog({
+  databaseURL: process.env.DATABASE_URL,
+  path: process.env.PLACES_DB,
+  e5Dir: process.env.E5_DIR,
+});
 try {
-  if (cmd === 'demo') {
+  if (cmd === 'import') {
+    console.log('Records processed:', await catalog.importFile(...args));
+  } else {
+    if (cmd === 'demo') {
+      console.log(
+        'Demo records:',
+        await catalog.importFile('proto', 'demo', 'examples/places.pb', 'examples/places.json'),
+      );
+    }
+    const app = server(catalog.search, catalog.tile, catalog.ready);
     console.log(
-      'Demo records:',
-      await ingest('demo', mappedBatch('examples/places.pb', 'examples/places.json'), db, encoder),
+      'Map:',
+      await app.listen({
+        port: Number(process.env.PORT ?? 3100),
+        host: process.env.HOST ?? '127.0.0.1',
+      }),
     );
-  } else if (cmd === 'import' && Object.hasOwn(readers, format) && source && file) {
-    const records = readers[format](file, mapping);
-    console.log('Records processed:', await ingest(source, records, db, encoder));
-  } else if (cmd !== 'serve') {
-    throw Error(
-      'Usage: npm run import -- proto DATASET file.pb mapping.json | osm DATASET file.osm.pbf',
-    );
-  }
-  if (cmd !== 'import') {
-    const port = Number(process.env.PORT ?? 3100);
-    const app = server((params) => search(db, encoder, params, aliases));
-    app.listen(port, '127.0.0.1', () => console.log('Map: http://127.0.0.1:' + port));
-    const stop = () => app.close();
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
-    await new Promise((resolve, reject) => app.once('close', resolve).once('error', reject));
+    await new Promise((resolve) => {
+      process.once('SIGINT', resolve);
+      process.once('SIGTERM', resolve);
+    });
+    await app.close();
   }
 } finally {
-  db.close();
-  await encoder.close();
+  await catalog.close();
 }

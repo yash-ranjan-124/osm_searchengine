@@ -2,7 +2,11 @@ import { DatabaseSync } from 'node:sqlite';
 
 function envelope({ type, coordinates }) {
   const points =
-    type === 'Point' ? [coordinates] : type === 'Polygon' ? coordinates.flat() : coordinates;
+    type === 'Point'
+      ? [coordinates]
+      : type === 'LineString'
+        ? coordinates
+        : coordinates.flat(type === 'Polygon' ? 1 : 2);
   let west = 180,
     south = 90,
     east = -180,
@@ -27,6 +31,8 @@ export function sqlite(path) {
   const upsert = db.prepare('INSERT OR REPLACE INTO places VALUES(?,?,?,?,?,?,?,?,?,?)');
   const select = db.prepare(`SELECT feature,text,vector,version FROM places
     WHERE (? IS NULL OR source=?) AND east>=? AND north>=? AND west<=? AND south<=?`);
+  const remove = db.prepare('DELETE FROM places WHERE id=?');
+  const unchanged = db.prepare('SELECT 1 FROM places WHERE id=? AND text=? AND version=? AND feature=?');
   function put(feature, text, vector, version) {
     upsert.run(
       feature.id,
@@ -42,13 +48,25 @@ export function sqlite(path) {
     async transaction(work) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        const result = await work(put);
+        const result = await work(
+          put,
+          (id) => remove.run(id),
+          (id, text, v, f) => !!unchanged.get(id, text, v, JSON.stringify(f)),
+        );
         db.exec('COMMIT');
         return result;
       } catch (err) {
         db.exec('ROLLBACK');
         throw err;
       }
+    },
+    tileFeatures(box, limit) {
+      return db
+        .prepare(
+          'SELECT feature FROM places WHERE east>=? AND north>=? AND west<=? AND south<=? ORDER BY id LIMIT ?',
+        )
+        .all(...box, limit)
+        .map((r) => JSON.parse(r.feature));
     },
     *candidates(source = null, box = [-180, -90, 180, 90]) {
       for (const row of select.iterate(source, source, ...box)) {
@@ -59,6 +77,7 @@ export function sqlite(path) {
         };
       }
     },
+    ready: () => db.prepare('SELECT id FROM places LIMIT 0').all(),
     close: () => db.close(),
   };
 }

@@ -1,0 +1,10 @@
+<osm version="0.6" generator="open-place">
+ <node id="1" version="1" lat="13" lon="80"/>
+ <node id="2" version="1" lat="13" lon="80.1"/>
+ <node id="3" version="1" lat="13.1" lon="80.1"/>
+ <way id="1" version="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/></way>
+ <relation id="9" version="1">
+  <member type="way" ref="1" role="outer"/>
+  <tag k="type" v="multipolygon"/><tag k="name" v="Demo reserve"/>
+ </relation>
+</osm>

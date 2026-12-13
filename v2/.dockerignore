@@ -1,0 +1,7 @@
+*
+!src/
+!examples/
+!tools/
+!web/
+!package.json
+!package-lock.json

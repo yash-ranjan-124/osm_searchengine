@@ -11,7 +11,19 @@ const tiles = {
   credit: attribution,
 };
 const streets = L.tileLayer(tiles.url, { maxZoom: tiles.maxZoom, attribution: tiles.credit });
-byId('tiles').onchange = (e) => (e.target.checked ? streets.addTo(map) : streets.remove());
+byId('tiles').disabled = true;
+fetch('/v2/map-config')
+  .then((r) => r.json())
+  .then((config) => {
+    if (config.localStreets) {
+      streets.setUrl('/v2/streets/{z}/{x}/{y}.png');
+      byId('tiles').parentNode.lastChild.textContent = ' Local streets';
+      byId('tiles').checked = true;
+      streets.addTo(map);
+    }
+    byId('tiles').disabled = false;
+    byId('tiles').onchange = (e) => (e.target.checked ? streets.addTo(map) : streets.remove());
+  });
 const group = L.featureGroup().addTo(map);
 function element(tag, text) {
   const node = document.createElement(tag);
