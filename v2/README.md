@@ -1,13 +1,14 @@
-# Open Place · local search pilot
+# Open Place v2 · self-hosted geospatial search
 
 Ek hi dataset ko search karke Leaflet ya kisi GeoJSON client par dikhao. Ye standalone Node.js pilot hai. Existing Pelias service ka migration plan [DESIGN.md](DESIGN.md) mein hai.
 
 ## Quick start
 
-Node.js 24 aur npm chahiye. ZIP extract karke us folder mein terminal kholo jahan package.json hai.
+Node.js 24 aur npm chahiye. Repository ke v2 folder mein ye commands chalao.
 
 ```sh
 npm ci --ignore-scripts
+npm run check
 npm test
 npm run demo
 ```
@@ -15,7 +16,7 @@ npm run demo
 [Local map](http://127.0.0.1:3100) kholo. First install mein npm se dependencies aur MiniLM weights aate hain. Uske baad inference aur default map view offline chalte hain. Port 3100 legacy service bhi use karti hai. Saath chalane ke liye PORT environment variable ko 3101 set karo.
 
 - **Demo** mein Chennai ke aas-paas 6 fictional places hain. Examples ko real business listings mat samajhna.
-- **Map** default mein local coordinate grid par results dikhata hai. OSM streets toggle on karne par public tile server ko browser se visible area ke requests jaate hain. Query aur embeddings local rehte hain. Private deployment ke liye web/map.js ka XYZ URL, zoom, credit aur UI label apne tile server ke hisaab se badlo. [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/) follow karo.
+- **Map** default mein local coordinate grid par results dikhata hai. OSM streets toggle on karne par public tile server ko browser se visible area ke requests jaate hain. Query aur embeddings local rehte hain. Local PNG basemap ke liye XYZ_DIR set karo. [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/) follow karo.
 - **Within view** select karo, phir pan/zoom ke baad Search dabao. Reset se saare datasets ka first page milta hai. Result select karne par geometry aur metadata dikhega.
 - **Keyword** exact whole tokens dekhta hai. **Semantic** raw query ke MiniLM vectors compare karta hai. **Hybrid** pehle editable examples/aliases.json apply karta hai, phir exact name, token overlap aur cosine score jodta hai. Score probability nahi hai. 0.25 cutoff ek demo heuristic hai.
 
@@ -48,7 +49,7 @@ Apni trusted .proto file aur binary ke saath examples/places.json jaisi mapping 
 | rows | Repeated records ka path. Single record ho to is key ko hatao |
 | id, name | Stable ID aur display name. Dotted nested paths allowed hain |
 | lat, lon | Numeric WGS84 degrees. Lat/lon ko optional scalars rakho taaki zero preserve ho |
-| geometryJson | Lat/lon ki jagah GeoJSON geometry string wala field. Point, LineString aur Polygon supported hain |
+| geometryJson | Lat/lon ki jagah GeoJSON geometry string wala field. Point, LineString, Polygon aur MultiPolygon supported hain |
 | properties | Output key se input field tak allowlist. Inki values searchable aur API par visible dono hain |
 
 protobufjs default lowerCamelCase fields use karta hai. Raw batch mein ek root message chahiye, max 16 MiB. Length-delimited stream, arbitrary bytes, Mapbox vector tile, projected coordinates aur address-only records ke liye alag adapter chahiye. Files sirf trusted local CLI se load karo.
@@ -68,7 +69,7 @@ GET response ek FeatureCollection hai. Har feature ki id dataset:localID hai. Ge
 
 ### Same-origin MapLibre GL JS example
 
-Apne MapLibre app mein style load hone ke baad run karo. Ye integration snippet hai. ZIP ka tested browser client Leaflet hai. Alag origin par reverse proxy ke through /v2/search expose karo.
+Apne MapLibre app mein style load hone ke baad run karo. Working browser example web/vector.js mein hai. Alag origin par reverse proxy ke through /v2/search expose karo.
 
 ```js
 const response = await fetch('/v2/search?q=pharmacy');
@@ -140,3 +141,19 @@ Open [/vector](http://127.0.0.1:3100/vector) for MapLibre or [the home page](htt
 - GET /v2/tiles/{z}/{x}/{y}.pbf returns the places layer in MVT format. Zoom 0–18, at most 5,000 features by ID per tile before clipping, 30 seconds of local browser caching. Tiles are a display sample. Query the search API for ranked records.
 - To add your own street background, set XYZ_DIR to a trusted directory of licensed 256px XYZ PNG tiles laid out as z/x/y.png. Both maps load them locally. Bring your own basemap files and update attribution if your source requires it. There is no background download job.
 - All imported sources are visible to users of this instance. Source filters control search results only. Use separate instances for separate audiences.
+
+## SDK and operations
+
+See [OPERATIONS.md](OPERATIONS.md) for Docker Compose, observability and benchmarking. Use the [client package](sdk/README.md) for an existing server. To embed the importer and search in a Node 24 application running from this source tree, use the local engine.
+
+```js
+import { openCatalog } from './src/engine.js';
+const catalog = await openCatalog({ path: ':memory:' });
+try {
+  await catalog.importFile('proto', 'shops', 'examples/places.pb', 'examples/places.json');
+  const data = await catalog.search({ q: 'fix my bike', radius: 3000, lat: 13.04, lon: 80.23 });
+  console.log(data.features.map(f => f.properties.name));
+} finally {
+  await catalog.close();
+}
+```

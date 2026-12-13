@@ -1,3 +1,4 @@
+import client from '@prometheus-io/client';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import type { Collection } from './contracts.ts';
@@ -19,8 +20,34 @@ const assets = new Map<string, [string, string]>([
 export function server(
   find: (params: URLSearchParams) => Promise<Collection>,
   tile?: (z: number, x: number, y: number) => Promise<Buffer>,
+  ready?: () => Promise<unknown> | unknown,
 ) {
   const app = Fastify();
+  const registry = new client.Registry();
+  const latency = new client.Histogram({
+    name: 'open_place_request_duration_seconds',
+    help: 'HTTP latency by route and response status',
+    labelNames: ['route', 'status'],
+    registers: [registry],
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    latency.observe(
+      { route: req.routeOptions.url ?? 'unmatched', status: String(reply.statusCode) },
+      reply.elapsedTime / 1000,
+    );
+  });
+  app.get('/metrics', async (_, reply) =>
+    reply.type(registry.contentType).send(await registry.metrics()),
+  );
+  app.get('/healthz', async () => ({ status: 'ok' }));
+  app.get('/readyz', async (_, reply) => {
+    try {
+      await ready?.();
+      return { status: 'ready' };
+    } catch {
+      return reply.code(503).send({ status: 'unavailable' });
+    }
+  });
   app.addHook('onSend', async (_, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     return payload;

@@ -1,6 +1,20 @@
-## Open Place v2
+# Open Place
 
-[Run the independent geospatial search engine](v2/README.md) with Node.js 24. It supports local Protobuf imports, GeoJSON and semantic search. The Pelias installation below remains available for the legacy v1 API.
+Self-hosted geospatial search for Protobuf and OpenStreetMap data. Import once, search by text or meaning, and render GeoJSON in Leaflet or MapLibre.
+
+[Quick start](v2/README.md) · [Architecture](v2/DESIGN.md) · [Client SDK](v2/sdk/README.md) · [Deployment](v2/OPERATIONS.md)
+
+```sh
+cd v2
+npm ci --ignore-scripts
+npm run demo
+```
+
+Open [Leaflet](http://127.0.0.1:3100/) or [MapLibre](http://127.0.0.1:3100/vector). Try “fix my bike” on the synthetic Chennai dataset. For multilingual retrieval, configure E5 as described in the quick start.
+
+## Legacy Pelias service
+
+The original v1 packages and installation notes are preserved below for existing deployments. Use the v2 directory for new development.
 
 <H1>Mapzen Pelias based osm auto Search </H1>
 This is location search engine for open street map . It is uses Pelias search engine on top of which Justdial Business data are added for searching Jdbusiness on osm map.

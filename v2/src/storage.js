@@ -77,6 +77,7 @@ export function sqlite(path) {
         };
       }
     },
+    ready: () => db.prepare('SELECT id FROM places LIMIT 0').all(),
     close: () => db.close(),
   };
 }

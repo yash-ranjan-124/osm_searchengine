@@ -1,0 +1,8 @@
+{
+ "name": "@yash-ranjan-124/open-place-client",
+ "version": "0.1.0",
+ "type": "module",
+ "exports": {".":{"types":"./index.d.ts","import":"./index.js"}},
+ "files":["index.js","index.d.ts","README.md"],
+ "description":"Fetch GeoJSON from a self-hosted Open Place instance"
+}

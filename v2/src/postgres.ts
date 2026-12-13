@@ -105,7 +105,7 @@ export function repository(run: Run, transaction: Transaction) {
 }
 
 export function postgres(connectionString: string) {
-  const pool = new pg.Pool({ connectionString });
+  const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 5000 });
   const repo = repository(
     (sql, args) => pool.query(sql, args),
     async (work) => {
@@ -123,5 +123,9 @@ export function postgres(connectionString: string) {
       }
     },
   );
-  return { ...repo, close: () => pool.end() };
+  return {
+    ...repo,
+    ready: () => pool.query('SELECT id FROM open_places LIMIT 0'),
+    close: () => pool.end(),
+  };
 }

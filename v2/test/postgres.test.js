@@ -1,3 +1,4 @@
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -5,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { postgis } from '@electric-sql/pglite-postgis';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
-import { repository } from '../src/postgres.ts';
+import { repository, postgres } from '../src/postgres.ts';
 import { ingest, search } from '../src/catalog.ts';
 import { mappedBatch } from '../src/readers.js';
 import { miniLM } from '../src/encoder.js';
@@ -52,4 +53,23 @@ test('PostGIS + pgvector integration', async (t) => {
   assert.equal((await find({ q: 'bicycle', source: 'local' })).features[0].id, 'local:06');
   assert.equal((await find({ bbox: '80.23,13.04,80.24,13.05' })).matched, 1);
   assert.equal((await find({ source: "' OR true --" })).matched, 0);
+
+  // Exercise the actual pg Pool and transaction boundaries over the wire.
+  const socket = new PGLiteSocketServer({ db: pg, host: '127.0.0.1', port: 0 });
+  await socket.start();
+  const db2 = postgres('postgresql://postgres@' + socket.getServerConn() + '/postgres');
+  try {
+    await db2.ready();
+    const data = mappedBatch('examples/places.pb', 'examples/places.json');
+    await ingest('wire', data, db2, model);
+    assert.equal(
+      (await search(db2, model, new URLSearchParams({ source: 'wire', q: 'medicine' }))).features[0].id,
+      'wire:01',
+    );
+    await assert.rejects(ingest('wire', [{ op: 'delete', id: '01' }, {}], db2, model));
+    assert.equal((await search(db2, model, new URLSearchParams({ source: 'wire' }))).matched, 6);
+  } finally {
+    await db2.close();
+    await socket.stop();
+  }
 });
