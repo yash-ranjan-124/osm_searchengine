@@ -98,3 +98,16 @@ npm run demo
 ```
 
 The migration needs extension creation privileges. Use a separate role with table read/write access for the application. The PostgreSQL path evaluates spatial eligibility, text ranking and vector similarity in SQL. It returns exact matches above the similarity threshold with a total count. This exact scan can be expensive for broad queries. PostgreSQL keyword results also include trigram name matches. Tests execute SQL in embedded PostgreSQL via PGlite.
+
+## Large extracts and change feeds
+
+The optional Python adapter uses pyosmium to assemble named points, linear ways, selected area ways and multipolygon relations from complete sorted snapshots. It reads the snapshot twice and uses a temporary disk index. Allocate space for it in TMPDIR. Route relations, untagged primitives and raw replication diffs are outside this search catalog.
+
+```sh
+python3 -m pip install -r tools/requirements.txt
+npm run import -- osm-large district examples/small.osm.pbf
+npm run import -- changes district examples/changes.ndjson
+TEST_OSMIUM=1 npm test
+```
+
+Use PYTHON to select the interpreter. For large exports and incremental feeds, supply one normalized JSON record per line with op=upsert or op=delete. Deletions require only the local id and are scoped to the specified dataset. Include changed parent geometries when node coordinates change. Serialize imports per source. The importer commits every 500 records, so earlier chunks remain if a later one fails. Replay the file in order after correcting the input. Identical records skip inference. A fresh snapshot will not implicitly remove missing records. Use explicit tombstones or import under a new source and switch clients after validation.

@@ -1,0 +1,2 @@
+{"op":"upsert","id":"node/1","name":"Updated Centre","geometry":{"type":"Point","coordinates":[80.24,13.03]},"props":{"category":"Gym"}}
+{"op":"delete","id":"way/6"}

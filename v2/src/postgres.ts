@@ -1,5 +1,5 @@
 import pg from 'pg';
-import type { Feature, RequestPlan, Collection, Put } from './contracts.ts';
+import type { Feature, RequestPlan, Collection, Work } from './contracts.ts';
 
 type Run = (sql: string, values: unknown[]) => Promise<{ rows: Record<string, any>[] }>;
 type Transaction = <T>(work: (run: Run) => Promise<T>) => Promise<T>;
@@ -10,19 +10,31 @@ const upsert = `INSERT INTO open_places(id,source,feature,geom,body,embedding,mo
 
 export function repository(run: Run, transaction: Transaction) {
   return {
-    transaction<T>(work: (put: Put) => Promise<T>) {
+    transaction<T>(work: Work<T>) {
       return transaction((exec) =>
-        work(async (f, text, v, version) => {
-          await exec(upsert, [
-            f.id,
-            f.properties.source,
-            JSON.stringify(f),
-            JSON.stringify(f.geometry),
-            text,
-            JSON.stringify([...v]),
-            version,
-          ]);
-        }),
+        work(
+          async (f, text, v, version) => {
+            await exec(upsert, [
+              f.id,
+              f.properties.source,
+              JSON.stringify(f),
+              JSON.stringify(f.geometry),
+              text,
+              JSON.stringify([...v]),
+              version,
+            ]);
+          },
+          async (id) => {
+            await exec('DELETE FROM open_places WHERE id=$1', [id]);
+          },
+          async (id, text, v, f) =>
+            (
+              await exec(
+                'SELECT 1 FROM open_places WHERE id=$1 AND body=$2 AND model=$3 AND feature=$4::jsonb',
+                [id, text, v, JSON.stringify(f)],
+              )
+            ).rows.length > 0,
+        ),
       );
     },
     async rank(p: RequestPlan): Promise<Collection> {
