@@ -1,0 +1,115 @@
+const position = (p) =>
+  Array.isArray(p) &&
+  p.length === 2 &&
+  p.every(Number.isFinite) &&
+  Math.abs(p[0]) <= 180 &&
+  Math.abs(p[1]) <= 90;
+function validGeometry({ type, coordinates: c }) {
+  if (type === 'Point') return position(c);
+  if (!Array.isArray(c)) return false;
+  if (type === 'LineString') return c.length >= 2 && c.every(position);
+  return (
+    type === 'Polygon' &&
+    c.length > 0 &&
+    c.every(
+      (r) =>
+        Array.isArray(r) &&
+        r.length >= 4 &&
+        r.every(position) &&
+        r[0].every((x, i) => x === r.at(-1)[i]),
+    )
+  );
+}
+
+export function normalize(source, { id, name, props = {}, geometry }) {
+  if (!(typeof id === 'string' || Number.isSafeInteger(id)) || !String(id).trim())
+    throw Error('Missing or invalid ID');
+  if (typeof name !== 'string' || !name.trim()) throw Error('Missing name for ' + id);
+  if (!geometry || !validGeometry(geometry)) throw Error('Invalid geometry for ' + id);
+  return {
+    type: 'Feature',
+    id: source + ':' + String(id).trim(),
+    geometry,
+    properties: { ...props, name: name.trim(), source },
+  };
+}
+
+export async function ingest(source, records, writer, encoder) {
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(source)) throw Error('Invalid dataset name');
+  return writer.transaction(async (put) => {
+    let count = 0;
+    for await (const record of records) {
+      const feature = normalize(source, record);
+      const { source: ignored, name, ...attributes } = feature.properties;
+      const text = [
+        name,
+        ...Object.values(attributes).map((v) => (typeof v === 'object' ? JSON.stringify(v) : v)),
+      ].join(' ');
+      await put(feature, text, await encoder.encode(text), encoder.version);
+      count++;
+    }
+    if (!count) throw Error('No supported features');
+    return count;
+  });
+}
+
+const tokens = (text) => text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+export class InputError extends Error {}
+
+// Literal token matches only. The semantic mode always runs on the raw query.
+function expand(q, aliases) {
+  let text = ' ' + tokens(q).join(' ') + ' ';
+  for (const [phrase, translation] of Object.entries(aliases).sort(([a], [b]) => b.length - a.length)) {
+    text = text.replaceAll(' ' + phrase + ' ', () => ' ' + translation + ' ');
+  }
+  return text.trim() || q;
+}
+
+export async function search(reader, encoder, params, aliases = {}) {
+  const q = (params.get('q') ?? '').trim(),
+    mode = params.get('mode') ?? 'hybrid';
+  const limit = Number(params.get('limit') ?? 30);
+  if (
+    !['keyword', 'semantic', 'hybrid'].includes(mode) ||
+    q.length > 256 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 200
+  )
+    throw new InputError('Invalid query, mode or limit');
+  const bounds = params.get('bbox')?.split(',');
+  if (
+    bounds &&
+    (bounds.length !== 4 ||
+      bounds.some((n) => !n.trim()) ||
+      !position(bounds.slice(0, 2).map(Number)) ||
+      !position(bounds.slice(2).map(Number)) ||
+      +bounds[0] > +bounds[2] ||
+      +bounds[1] > +bounds[3])
+  )
+    throw new InputError('Invalid bbox');
+  const effective = mode === 'hybrid' ? expand(q, aliases) : q;
+  const terms = [...new Set(tokens(effective))];
+  const query = q && mode !== 'keyword' ? await encoder.encode(effective) : null;
+  const results = [];
+  for (const row of reader.candidates(params.get('source'), bounds?.map(Number))) {
+    const { feature, text, vector, version } = row;
+    if (query && version !== encoder.version) throw Error('Reindex with current encoder');
+    const words = new Set(tokens(text));
+    const lexical = terms.length ? terms.filter((t) => words.has(t)).length / terms.length : 0;
+    const cosine = query ? vector.reduce((s, x, i) => s + x * query[i], 0) : 0;
+    if (q && (mode === 'semantic' ? cosine < 0.25 : !lexical && cosine < 0.25)) continue;
+    const exact = q && feature.properties.name.toLowerCase() === q.toLowerCase();
+    const score =
+      mode === 'semantic' ? cosine : (exact ? 2 : 0) + lexical + (mode === 'hybrid' ? cosine : 0);
+    if (q) feature.score = Number(score.toFixed(4));
+    results.push(feature);
+  }
+  results.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.id.localeCompare(b.id));
+  return {
+    type: 'FeatureCollection',
+    features: results.slice(0, limit),
+    matched: results.length,
+    query: effective,
+  };
+}

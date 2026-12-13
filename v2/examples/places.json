@@ -1,0 +1,8 @@
+{
+  "schema": "places.proto", "type": "example.Batch", "rows": "entries",
+  "id": "uid", "name": "label", "lat": "north", "lon": "east",
+  "properties": {
+    "category": "category", "description": "details",
+    "area": "attributes.area", "hours": "attributes.hours"
+  }
+}

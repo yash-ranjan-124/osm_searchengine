@@ -1,3 +1,7 @@
+## Open Place v2
+
+[Run the independent geospatial search engine](v2/README.md) with Node.js 24. It supports local Protobuf imports, GeoJSON and semantic search. The Pelias installation below remains available for the legacy v1 API.
+
 <H1>Mapzen Pelias based osm auto Search </H1>
 This is location search engine for open street map . It is uses Pelias search engine on top of which Justdial Business data are added for searching Jdbusiness on osm map.
 

@@ -1,0 +1,87 @@
+# Open Place · local search pilot
+
+Ek hi dataset ko search karke Leaflet ya kisi GeoJSON client par dikhao. Ye standalone Node.js pilot hai. Existing Pelias service ka migration plan [DESIGN.md](DESIGN.md) mein hai.
+
+## Quick start
+
+Node.js 24 aur npm chahiye. ZIP extract karke us folder mein terminal kholo jahan package.json hai.
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run demo
+```
+
+[Local map](http://127.0.0.1:3100) kholo. First install mein npm se dependencies aur MiniLM weights aate hain. Uske baad inference aur default map view offline chalte hain. Port 3100 legacy service bhi use karti hai. Saath chalane ke liye PORT environment variable ko 3101 set karo.
+
+- **Demo** mein Chennai ke aas-paas 6 fictional places hain. Examples ko real business listings mat samajhna.
+- **Map** default mein local coordinate grid par results dikhata hai. OSM streets toggle on karne par public tile server ko browser se visible area ke requests jaate hain. Query aur embeddings local rehte hain. Private deployment ke liye web/map.js ka XYZ URL, zoom, credit aur UI label apne tile server ke hisaab se badlo. [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/) follow karo.
+- **Within view** select karo, phir pan/zoom ke baad Search dabao. Reset se saare datasets ka first page milta hai. Result select karne par geometry aur metadata dikhega.
+- **Keyword** exact whole tokens dekhta hai. **Semantic** raw query ke MiniLM vectors compare karta hai. **Hybrid** pehle editable examples/aliases.json apply karta hai, phir exact name, token overlap aur cosine score jodta hai. Score probability nahi hai. 0.25 cutoff ek demo heuristic hai.
+
+| Query | Mode | Expected first result |
+| --- | --- | --- |
+| where can I buy medicine | Keyword | No match |
+| where can I buy medicine | Semantic | Lotus Pharmacy |
+| fix my bike | Semantic | Spoke Works |
+| dawai ki dukaan | Hybrid | Lotus Pharmacy via explicit alias |
+
+## Apna data kaise load karein
+
+Ctrl+C se demo band karo. Naye dataset ke liye alag source key chuno. Demo se separate database chahiye to PLACES_DB environment variable set karo. Default file places.sqlite hai.
+
+```sh
+npm run import -- proto shops examples/places.pb examples/places.json
+npm run import -- osm parks examples/small.osm.pbf
+npm start
+```
+
+Sample binaries synthetic hain. Unhe regenerate karne ke liye `node examples/generate.js` chalao. Same dataset aur ID reimport karne par record replace hota hai. Naye snapshot se missing records automatically delete nahi hote. Ek failed import ki saari writes roll back hoti hain.
+
+### Custom Protobuf
+
+Apni trusted .proto file aur binary ke saath examples/places.json jaisi mapping banao.
+
+| Mapping | Meaning |
+| --- | --- |
+| schema, type | Mapping ke relative .proto path aur fully qualified message name |
+| rows | Repeated records ka path. Single record ho to is key ko hatao |
+| id, name | Stable ID aur display name. Dotted nested paths allowed hain |
+| lat, lon | Numeric WGS84 degrees. Lat/lon ko optional scalars rakho taaki zero preserve ho |
+| geometryJson | Lat/lon ki jagah GeoJSON geometry string wala field. Point, LineString aur Polygon supported hain |
+| properties | Output key se input field tak allowlist. Inki values searchable aur API par visible dono hain |
+
+protobufjs default lowerCamelCase fields use karta hai. Raw batch mein ek root message chahiye, max 16 MiB. Length-delimited stream, arbitrary bytes, Mapbox vector tile, projected coordinates aur address-only records ke liye alag adapter chahiye. Files sirf trusted local CLI se load karo.
+
+### OSM PBF
+
+Small, sorted snapshots ke named nodes aur named ways supported hain. Nodes ways se pehle hone chahiye. Area rules limited hain. Closed way par area=yes, building, landuse ya leisure=park se polygon banta hai, area=no ka dhyan rakha gaya hai. Relations aur unnamed features index nahi hote. Coordinates cache ki limit 250,000 nodes hai. Is command ko India extract par mat chalao. Real OSM extracts ke liye [attribution and licence](https://www.openstreetmap.org/copyright) check karo.
+
+## GeoJSON API
+
+```sh
+curl "http://127.0.0.1:3100/v2/search?q=fix%20my%20bike&mode=semantic&limit=3"
+curl "http://127.0.0.1:3100/v2/search?source=shops&bbox=80.23,13.04,80.24,13.05"
+```
+
+GET response ek FeatureCollection hai. Har feature ki id dataset:localID hai. Geometry coordinates [longitude, latitude] hote hain. Optional bbox ka order west,south,east,north hai. Bounding envelopes intersect hone par candidate milta hai. Ye exact polygon intersection ya radius search nahi hai. Dateline-crossing boxes supported nahi hain. Limit default 30, max 200 hai. Blank q par browse mode milta hai.
+
+### Same-origin MapLibre GL JS example
+
+Apne MapLibre app mein style load hone ke baad run karo. Ye integration snippet hai. ZIP ka tested browser client Leaflet hai. Alag origin par reverse proxy ke through /v2/search expose karo.
+
+```js
+const response = await fetch('/v2/search?q=pharmacy');
+if (!response.ok) throw new Error('Search unavailable');
+const data = await response.json();
+map.addSource('results', { type: 'geojson', data });
+map.addLayer({
+  id: 'places', type: 'circle', source: 'results',
+  filter: ['==', ['geometry-type'], 'Point'],
+  paint: { 'circle-radius': 7, 'circle-color': '#116c59' }
+});
+// Subsequent searches
+// map.getSource('results').setData(nextCollection);
+```
+
+LineString ke liye line aur Polygon ke liye fill layer add karo. OpenStreetMap ke public database mein is app se koi edit nahi hota.
