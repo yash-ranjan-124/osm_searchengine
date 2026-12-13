@@ -43,6 +43,23 @@ export function repository(run: Run, transaction: Transaction) {
       const filters: string[] = [];
       if (p.source !== null) filters.push('source=' + bind(p.source));
       if (p.box) filters.push('geom && ST_MakeEnvelope(' + p.box.map(bind).join(',') + ',4326)');
+      const f = p.filters;
+      if (f.near) {
+        const [x, y, r] = f.near.map(bind);
+        filters.push(
+          `ST_DWithin(geom::geography,ST_SetSRID(ST_MakePoint(${x},${y}),4326)::geography,${r})`,
+        );
+      }
+      if (f.category) filters.push("lower(feature #>> '{properties,category}')=" + bind(f.category));
+      if (f.area) filters.push("lower(feature #>> '{properties,area}')=" + bind(f.area));
+      if (f.always)
+        filters.push(
+          "lower(coalesce(feature #>> '{properties,opening_hours}',feature #>> '{properties,hours}')) IN ('24/7','24 hours')",
+        );
+      if (f.wifi)
+        filters.push(
+          "lower(coalesce(feature #>> '{properties,wifi}',CASE WHEN feature #>> '{properties,internet_access}'='wlan' THEN 'wlan' END)) IN ('wlan','yes','true')",
+        );
       const where = filters.length ? filters.join(' AND ') : 'TRUE';
       let sql: string;
       if (!p.q) {
@@ -60,7 +77,7 @@ export function repository(run: Run, transaction: Transaction) {
         if (p.query) {
           const distance = '(embedding <=> ' + bind(JSON.stringify([...p.query])) + '::vector)';
           parts.push(`SELECT id,1-${distance} AS score FROM open_places
-         WHERE ${where} AND model=${bind(p.version)} AND ${distance}<=0.75`);
+         WHERE ${where} AND model=${bind(p.version)} AND ${distance}<=${bind(1 - p.threshold)}`);
         }
         sql = `WITH hits AS (${parts.join(' UNION ALL ')}),
        ranked AS (SELECT id,sum(score) AS score FROM hits GROUP BY id)

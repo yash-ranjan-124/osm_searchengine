@@ -29,6 +29,21 @@ test('PostGIS + pgvector integration', async (t) => {
   await load();
   assert.equal((await find({})).matched, 6);
   assert.equal(
+    (
+      await find({
+        lat: 13.0424,
+        lon: 80.2338,
+        radius: 200,
+        always: true,
+        category: 'pharmacy',
+        area: 'T. Nagar',
+      })
+    ).matched,
+    1,
+  );
+  assert.equal((await find({ wifi: true })).matched, 0);
+  assert.equal((await find({ lat: 12, lon: 80, radius: 10, q: 'Lotus Pharmacy' })).matched, 0);
+  assert.equal(
     (await find({ q: 'where can I buy medicine', mode: 'semantic' })).features[0].id,
     'local:01',
   );
