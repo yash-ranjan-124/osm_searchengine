@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Open Place · Vector map</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/maplibre.css" />
+    <link rel="stylesheet" href="/map.css" />
+    <script defer src="/maplibre.js"></script>
+    <script defer src="/vector.js"></script>
+  </head>
+  <body>
+    <aside>
+      <header>
+        <span class="logo">◎</span> Open Place <small><a href="/">Leaflet ↗</a></small>
+      </header>
+      <form id="search">
+        <div class="bar">
+          <input
+            id="q"
+            type="search"
+            aria-label="Search"
+            placeholder="Find a place…"
+            maxlength="256"
+          /><button>Search</button>
+        </div>
+        <div class="modes">
+          <select id="radius" aria-label="Radius from map centre">
+            <option value="">Anywhere</option>
+            <option value="500">500 m from centre</option>
+            <option value="2000">2 km from centre</option>
+            <option value="5000">5 km from centre</option>
+          </select>
+          <label><input type="checkbox" id="always" /> 24 hours</label>
+        </div>
+      </form>
+      <label><input type="checkbox" id="background" checked /> Show other places in grey</label>
+      <div id="status" role="status">Loading local tiles…</div>
+      <section id="results"></section>
+      <footer>Vector tiles from your imports · Demo places are fictional.</footer>
+    </aside>
+    <main><div id="map"></div></main>
+  </body>
+</html>

@@ -37,6 +37,13 @@ export function repository(run: Run, transaction: Transaction) {
         ),
       );
     },
+    async tileFeatures(box: number[], limit: number) {
+      const result = await run(
+        'SELECT feature FROM open_places WHERE geom && ST_MakeEnvelope($1,$2,$3,$4,4326) ORDER BY id LIMIT $5',
+        [...box, limit],
+      );
+      return result.rows.map((r) => r.feature as Feature);
+    },
     async rank(p: RequestPlan): Promise<Collection> {
       const args: unknown[] = [];
       const bind = (value: unknown) => '$' + args.push(value);

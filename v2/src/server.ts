@@ -1,9 +1,14 @@
+import { join } from 'node:path';
 import Fastify from 'fastify';
 import type { Collection } from './contracts.ts';
 import { readFile } from 'node:fs/promises';
 import { InputError } from './catalog.ts';
 
 const assets = new Map<string, [string, string]>([
+  ['/vector', ['web/vector.html', 'text/html']],
+  ['/vector.js', ['web/vector.js', 'text/javascript']],
+  ['/maplibre.js', ['node_modules/maplibre-gl/dist/maplibre-gl.js', 'text/javascript']],
+  ['/maplibre.css', ['node_modules/maplibre-gl/dist/maplibre-gl.css', 'text/css']],
   ['/', ['web/index.html', 'text/html']],
   ['/map.js', ['web/map.js', 'text/javascript']],
   ['/map.css', ['web/map.css', 'text/css']],
@@ -11,7 +16,10 @@ const assets = new Map<string, [string, string]>([
   ['/leaflet.css', ['node_modules/leaflet/dist/leaflet.css', 'text/css']],
 ]);
 
-export function server(find: (params: URLSearchParams) => Promise<Collection>) {
+export function server(
+  find: (params: URLSearchParams) => Promise<Collection>,
+  tile?: (z: number, x: number, y: number) => Promise<Buffer>,
+) {
   const app = Fastify();
   app.addHook('onSend', async (_, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
@@ -26,6 +34,36 @@ export function server(find: (params: URLSearchParams) => Promise<Collection>) {
     const params = new URL(req.url, 'http://localhost').searchParams;
     return reply.type('application/geo+json').send(await find(params));
   });
+  const xyz = process.env.XYZ_DIR;
+  app.get('/v2/map-config', async () => ({ localStreets: !!xyz }));
+  if (xyz)
+    app.get<{ Params: { z: string; x: string; y: string } }>(
+      '/v2/streets/:z/:x/:y.png',
+      async (req, reply) => {
+        const { z, x, y } = req.params;
+        if (![z, x, y].every((v) => /^\d{1,7}$/.test(v)) || +z > 22 || +x >= 2 ** +z || +y >= 2 ** +z)
+          throw new InputError('Invalid tile');
+        try {
+          return reply.type('image/png').send(await readFile(join(xyz, z, x, y + '.png')));
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') return reply.code(404).send();
+          throw e;
+        }
+      },
+    );
+  if (tile)
+    app.get<{ Params: { z: string; x: string; y: string } }>(
+      '/v2/tiles/:z/:x/:y.pbf',
+      async (req, reply) => {
+        const { z, x, y } = req.params;
+        if (![z, x, y].every((s) => /^\d{1,6}$/.test(s))) throw new InputError('Invalid tile');
+        const data = await tile(+z, +x, +y);
+        return reply
+          .header('Cache-Control', 'private, max-age=30')
+          .type('application/vnd.mapbox-vector-tile')
+          .send(data);
+      },
+    );
   for (const [path, [file, mime]] of assets)
     app.get(path, async (_, reply) =>
       reply.type(mime).send(await readFile(new URL('../' + file, import.meta.url))),
