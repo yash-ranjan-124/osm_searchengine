@@ -1,61 +1,147 @@
-# Architecture review · osm_searchengine
+# Inside Open Place
 
-[Reviewed snapshot 75110c7, 8 April 2018](https://github.com/yash-ranjan-124/osm_searchengine/tree/75110c7fcc360be98927fbe2a3a3e630325ff1ae). Review static tha. Original Elasticsearch cluster aur services run nahi kiye. V2 lives alongside the untouched legacy packages.
+[Home](../README.md) · [Setup](README.md) · [API](../docs/api.md) · [Operations](OPERATIONS.md)
 
-## Existing code se kya retain karein
+The unit of storage is a **feature** with a stable ID, a display name, geometry and approved properties. The same record supplies the map geometry and the text for retrieval. This keeps the client independent of the original binary format.
 
-| Evidence | Implication |
-| --- | --- |
-| README.md mein Justdial business search listed hai. Repository mein Justdial/JDBusiness name se dedicated implementation locate nahi hui | Real input contract aur sample records ke bina parity claim nahi kar sakte |
-| sample_config/pelias.json lines 79–88 mein India PBF aur openstreetmap path hai. importers/ mein geonames, openaddresses, polylines, whosonfirst hain | Missing general importer ko restore ya replace karna padega. polylines/docker_extract.sh sirf streets extract karta hai |
-| api/routes/v1.js search pipeline mein libpostal, placeholder, fallback queries, interpolation aur postprocessing hain | Structured address search, autocomplete aur reverse geocoding ko independently migrate karo |
-| api/query/search.js Pelias queries banata hai. api/service/search.js ES hits padhta hai. api/helper/geojsonify.js Pelias Document aur center_point use karta hai | API pe GeoJSON boundary retain karo. Domain se ES fields, Pelias IDs aur point-only assumption hatao |
-| Root package.json ka test script placeholder fail karta hai. Nested packages mein tests hain | Naye test suite ko separate chalao. Legacy behaviour ke contract tests pehle capture karo |
-
-## Operating model
-
-Basemap background dikhata hai. Importer apna catalog banata hai. Search API wahi data GeoJSON mein deti hai. Dataset ko public OSM par upload karne ya har map SDK ke liye dobara import karne ki zaroorat nahi hai.
+## Write path
 
 ```mermaid
 flowchart TD
-  A["Custom schema + mapping"] --> C["Validate feature"]
-  B["OSM nodes and ways"] --> C
-  C --> D["Encode searchable fields"]
-  D --> E[("SQLite or PostgreSQL")]
-  Q["Query + source + bbox"] --> F["Select and rank"]
-  E --> F
-  F --> G["GeoJSON API"]
-  G --> L["Leaflet"]
-  G --> M["MapLibre client"]
-  T["Optional XYZ tiles"] --> L
+    PB["Protobuf batch"] --> R["Schema and mapping"]
+    O["OSM snapshot"] --> W["Resolve node references"]
+    D["NDJSON changes"] --> C{"Operation"}
+    C -->|Upsert| V["Validate ID, name and geometry"]
+    R --> V
+    W --> V
+    C -->|Delete| X["Delete source-scoped ID"]
+    V --> U{"Unchanged record and model?"}
+    U -->|Yes| K["Skip inference"]
+    U -->|No| E["Encode name and selected properties"]
+    E --> S[("Catalog transaction")]
+    X --> S
 ```
 
-### SOLID boundaries
+### The identifier survives a reimport
 
-| Principle | Concrete choice |
+The source prefix and trimmed local ID form the storage key. For example, `shops:06` and `demo:06` can coexist. Reimporting the same feature in the same dataset skips encoding when its text, feature and model version are unchanged. A changed coordinate also triggers an upsert.
+
+| Stored value | Why it exists |
 | --- | --- |
-| Single responsibility | readers decodes formats. catalog validates and ranks. storage handles persistence. server handles HTTP |
-| Open/closed | New readers emit records with id, name, geometry and props. Register one in src/engine.js without rewriting ingestion |
-| Liskov substitution | All readers obey the same coordinate and identity contract. Encoders must produce comparable unit vectors within one version. Switching models requires reindexing |
-| Interface segregation | Ingest uses transaction(callback). Search uses candidates(source, box) on SQLite or rank(plan) on PostgreSQL. Neither needs the other's methods |
-| Dependency inversion | cli.js wires readers, SQLite and MiniLM. catalog.js depends on their small behavioural contracts. It imports no vendor SDK |
+| Feature JSON | Preserve the original geometry and display fields for GeoJSON responses |
+| Bounds or spatial geometry | Exclude candidates outside a requested region |
+| Searchable text | Combine the name with the values of mapped properties |
+| 384-dimensional vector | Compare a text query with a record using cosine similarity |
+| Model version | Keep incompatible vectors out of the same similarity comparison |
 
-## Rollout plan and remaining production checks
+The local readers check 2D coordinate ranges and polygon ring closure. PostgreSQL also applies geometry validity checks. Review the [reader limits](README.md#osm-snapshots) before importing large snapshots.
 
-1. Capture existing /v1/search, /v1/autocomplete and /v1/reverse outputs on representative addresses. Keep v1 live. Run v2 on a separate port. Validate the first real schema, source rights, coordinates and searchable fields with the data owner.
-2. Start with one district. Store canonical features in PostgreSQL with unique (dataset, external_id), geometry SRID 4326, properties JSONB, version and content hash. Use a staging table per import, reconcile deletes only for explicitly complete snapshots, then promote atomically. For large OSM datasets, use osm2pgsql flex or libosmium to resolve relations and geometry outside the API.
-3. Use PostGIS spatial indexes, PostgreSQL full text plus pg_trgm for lexical candidates, and pgvector for embeddings. The PostgreSQL adapter ranks in SQL. It counts every eligible match, so it may scan many vectors. Benchmark approximate top-k retrieval before changing the total count contract. Batch changed records, track model version and reindex to a new column or table before switching reads.
-4. For a query like “2 km ke andar open pharmacy”, require actual user coordinates. Apply dataset permissions, ST_DWithin on indexed geography in metres, and validated opening hours with local timezone before ranking. Missing hours mean unknown. Search text and vectors within eligible records, combine ranks via reciprocal rank fusion and protect exact name matches. Measure filtered recall against exact search. A similarity score cannot prove availability or distance.
-5. Benchmark English, Hinglish and Tamil separately on human-labelled queries. Compare keyword, alias-assisted hybrid and a multilingual encoder such as multilingual-e5-small with query and passage prefixes. Measure Recall@5, MRR, no-result rate, incorrect locations, p95 latency and import throughput. Include near duplicates, transliteration, stale data and hard geographic negatives.
-6. Serve GeoJSON for small result sets and vector tiles for dense layers. Self-host background tiles if required. Add authentication, dataset-level access checks, request limits and observability before external deployment. Shadow queries first, then switch only the successful use cases behind a feature flag. Roll back by routing them back to v1.
+## Read path
 
-## Boundaries and evidence
+```mermaid
+sequenceDiagram
+    participant M as Map client
+    participant A as Fastify
+    participant S as Search
+    participant E as Encoder
+    participant D as Catalog
+    M->>A: GET /v2/search
+    A->>S: Query and filters
+    S->>S: Validate bounds and expand hybrid aliases
+    opt Semantic or hybrid text
+        S->>E: Encode query locally
+        E-->>S: Query vector
+    end
+    alt SQLite
+        S->>D: Source and envelope
+        D-->>S: Candidate features
+        S->>S: Apply filters and rank
+    else PostgreSQL
+        S->>D: Query plan and parameters
+        D-->>S: Ranked features and total count
+    end
+    S-->>A: FeatureCollection
+    A-->>M: GeoJSON
+```
 
-- SQLite scans eligible rows, computes cosine in JavaScript and sorts matches in memory. This is a single-user local demonstration. No production throughput or India-wide import claim.
-- Model runs in ONNX Runtime Web using local WASM. Assets come from a pinned third-party npm distribution of sentence-transformers/all-MiniLM-L6-v2. Review model provenance before production. No paid API key is required. Infrastructure still costs money.
-- In the six-place fixture, raw MiniLM “dawai ki dukaan” incorrectly matched a cafe. The hybrid dictionary corrects that example. It does not establish general Hinglish quality. “somewhere to plug in my vehicle” missed the EV charger at the demo threshold.
-- Tests cover synthetic binary inputs. No original Justdial schema, customer data, full regional snapshot or live tile service was used. The Leaflet and MapLibre views were exercised in headless Chromium.
+### Ranking decisions
 
-## References
+| Mode | SQLite | PostgreSQL |
+| --- | --- | --- |
+| Keyword | Fraction of distinct query tokens present, with an exact-name bonus | Simple text search, trigram name similarity and an exact-name bonus |
+| Semantic | Dot product of normalized compatible vectors | Cosine similarity using pgvector |
+| Hybrid | Expand aliases, add lexical and vector scores for eligible rows | Expand aliases and sum qualifying text and vector scores by ID |
 
-[Protobuf encoding](https://protobuf.dev/programming-guides/encoding/) · [OSM PBF](https://wiki.openstreetmap.org/wiki/PBF_Format) · [Leaflet GeoJSON](https://leafletjs.com/examples/geojson/) · [MapLibre GeoJSON](https://maplibre.org/maplibre-gl-js/docs/examples/add-a-geojson-line/) · [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) · [Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) · [PostGIS](https://postgis.net/docs/ST_DWithin.html) · [pgvector](https://github.com/pgvector/pgvector) · [Tile policy](https://operations.osmfoundation.org/policies/tiles/)
+The default cosine cutoffs are 0.25 for MiniLM and 0.80 for E5. They are starting points for evaluation. Calibrate each model against relevant queries from your own domain. Backends can return different ordering for the same input.
+
+Geographic constraints are hard filters. SQLite uses Turf for spherical distance. PostGIS uses ST_DWithin on geography in metres. A radius can include a polygon when its nearest edge is inside the radius, even if its centre lies farther away. A bounding box tests the geometry envelope. It can include a feature whose actual shape misses the box.
+
+The PostgreSQL schema includes an HNSW index. The current threshold search computes a total match count, so the planner may still scan many eligible vectors. Inspect the actual query plan before making latency estimates.
+
+## Map layers
+
+```mermaid
+flowchart TD
+    DB[("Imported catalog")] --> T["Clip features for an XYZ tile"]
+    DB --> Q["Rank matching features"]
+    T --> V["MVT places layer"]
+    Q --> G["GeoJSON results"]
+    V --> M["MapLibre"]
+    G --> M
+    G --> L["Leaflet"]
+    B["Optional local street PNGs"] --> M
+    B --> L
+```
+
+MapLibre uses vector tiles for background context and GeoJSON for search highlights. Leaflet draws search results directly. The tile cap keeps payloads bounded by feature count. Tiles can omit features at low zoom. Use the search route for the query result set.
+
+## Extension contracts
+
+| Responsibility | Implementation | Extension rule |
+| --- | --- | --- |
+| Composition | [engine.js](src/engine.js) | Register readers here and choose a store and encoder once |
+| Input adapters | [readers.js](src/readers.js), [streams.js](src/streams.js), [extract.py](tools/extract.py) | Emit normalized candidate records or scoped deletes |
+| Domain | [catalog.ts](src/catalog.ts), [filters.ts](src/filters.ts) | Keep identity, geometry and eligibility rules independent of HTTP |
+| Storage | [contracts.ts](src/contracts.ts), [storage.js](src/storage.js), [postgres.ts](src/postgres.ts) | Implement a transaction writer and either candidate iteration or SQL ranking |
+| Inference | [encoder.js](src/encoder.js) | Use a unique model version, compatible query and passage encodings, and unit vectors |
+| Transport | [server.ts](src/server.ts), [tiles.js](src/tiles.js) | Keep transport formatting separate from record decoding and scoring |
+
+### Adding a reader
+
+Suppose a city publishes charging stations as a stream of objects. A reader can translate its fields into the existing record contract.
+
+```js
+async function* stations(rows) {
+  for await (const row of rows) {
+    yield {
+      id: row.stationId,
+      name: row.displayName,
+      geometry: { type: 'Point', coordinates: [row.longitude, row.latitude] },
+      props: { category: 'EV charging', area: row.neighbourhood }
+    };
+  }
+}
+```
+
+Wrap the upstream decoder, register the reader in the engine and use the chunked loader for large streams. Test missing coordinates, explicit zero, duplicate IDs, rollback and source isolation. See [the stream tests](test/stream.test.js).
+
+### SOLID in practice
+
+- **Single responsibility** keeps decoding, validation, inference, persistence and presentation in distinct modules.
+- **Open/closed** lets a new source reuse the existing normalization and ranking logic.
+- **Liskov substitution** requires every reader to preserve coordinate and identity semantics. Encoder changes require a compatible vector contract and a reimport.
+- **Interface segregation** separates the writer transaction from read-side candidate or ranking operations.
+- **Dependency inversion** keeps the catalog dependent on injected capabilities. The engine chooses the implementations.
+
+## Migrating from v1
+
+The [original snapshot](https://github.com/yash-ranjan-124/osm_searchengine/tree/75110c7fcc360be98927fbe2a3a3e630325ff1ae) contains a Pelias search pipeline, Elasticsearch queries and address-related services. Its [sample configuration](../sample_config/pelias.json) points to an OpenStreetMap importer absent from this checkout. The [historical notes](../docs/legacy.md) mention Justdial, but the original business schema and data were unavailable for parity tests.
+
+1. Keep existing [v1 routes](../api/routes/v1.js) running. Give v2 a different port.
+2. Import a small, authorized sample. Compare feature identity, geometry and search behaviour on known queries.
+3. Move feature-search callers to the [v2 API](../docs/api.md). Keep structured addresses, autocomplete and reverse geocoding on v1 until separately supported.
+4. Benchmark realistic data, test access policies and validate tile attribution. Roll back callers to the old endpoint if results regress.
+
+## Further reading
+
+[Protobuf encoding](https://protobuf.dev/programming-guides/encoding/) · [OSM PBF](https://wiki.openstreetmap.org/wiki/PBF_Format) · [Leaflet GeoJSON](https://leafletjs.com/examples/geojson/) · [MapLibre](https://maplibre.org/maplibre-gl-js/docs/examples/add-a-geojson-line/) · [PostGIS](https://postgis.net/docs/ST_DWithin.html) · [pgvector](https://github.com/pgvector/pgvector) · [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) · [Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small)
