@@ -85,3 +85,16 @@ map.addLayer({
 ```
 
 LineString ke liye line aur Polygon ke liye fill layer add karo. OpenStreetMap ke public database mein is app se koi edit nahi hota.
+
+## PostgreSQL mode
+
+Use Node 24 with native TypeScript support. From v2, run `npm run check` to check the TypeScript domain, Fastify API and PostgreSQL adapter. Without DATABASE_URL the same CLI uses SQLite.
+
+Point DATABASE_URL at a dedicated PostgreSQL database with PostGIS, pgvector and pg_trgm packages available. Run these commands in that environment.
+
+```sh
+npm run migrate
+npm run demo
+```
+
+The migration needs extension creation privileges. Use a separate role with table read/write access for the application. The PostgreSQL path evaluates spatial eligibility, text ranking and vector similarity in SQL. It returns exact matches above the similarity threshold with a total count. This exact scan can be expensive for broad queries. PostgreSQL keyword results also include trigram name matches. Tests execute SQL in embedded PostgreSQL via PGlite.
