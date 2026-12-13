@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Open Place • Local search</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/leaflet.css" />
+    <link rel="stylesheet" href="/map.css" />
+    <script defer src="/leaflet.js"></script>
+    <script defer src="/map.js"></script>
+  </head>
+  <body>
+    <aside>
+      <header><span class="logo">◎</span> Open Place <small>LOCAL</small></header>
+      <form id="search">
+        <div class="bar">
+          <input
+            id="q"
+            type="search"
+            placeholder="What do you need?"
+            aria-label="Search places"
+            maxlength="256"
+          /><button>Search</button>
+        </div>
+        <div class="modes">
+          <select id="mode" aria-label="Ranking">
+            <option value="hybrid">Hybrid</option>
+            <option value="semantic">Semantic</option>
+            <option value="keyword">Keyword</option>
+          </select>
+          <label><input type="checkbox" id="area" /> Within view</label>
+          <button type="button" id="reset">Reset</button>
+        </div>
+      </form>
+      <div id="ideas">
+        <button>Fix my bike</button><button>Dawai ki dukaan</button><button>Quiet place to work</button>
+      </div>
+      <div id="status" role="status"></div>
+      <section id="results"></section>
+      <footer>MiniLM runs locally. Demo locations are fictional.</footer>
+    </aside>
+    <main>
+      <div id="map" aria-label="Map of results"></div>
+      <label class="tiles"><input type="checkbox" id="tiles" /> OSM streets · online</label>
+    </main>
+  </body>
+</html>

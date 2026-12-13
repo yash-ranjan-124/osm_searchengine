@@ -1,0 +1,12 @@
+syntax = "proto3";
+package example;
+message Place {
+  string uid = 1;
+  string label = 2;
+  optional double north = 3;
+  optional double east = 4;
+  string category = 5;
+  string details = 6;
+  map<string,string> attributes = 7;
+}
+message Batch { repeated Place entries = 1; }
