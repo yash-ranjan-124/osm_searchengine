@@ -1,5 +1,5 @@
 import aliases from '../examples/aliases.json' with { type: 'json' };
-import { miniLM } from './encoder.js';
+import { miniLM, multilingual } from './encoder.js';
 import { ingest, search } from './catalog.ts';
 import { postgres } from './postgres.ts';
 import { sqlite } from './storage.js';
@@ -12,7 +12,7 @@ const readers = { osm: osmExtract, proto: mappedBatch, 'osm-large': largeOsm, ch
 const db = process.env.DATABASE_URL
   ? postgres(process.env.DATABASE_URL)
   : sqlite(process.env.PLACES_DB ?? 'places.sqlite');
-const encoder = await miniLM();
+const encoder = process.env.E5_DIR ? await multilingual(process.env.E5_DIR) : await miniLM();
 try {
   if (cmd === 'demo') {
     console.log(

@@ -111,3 +111,24 @@ TEST_OSMIUM=1 npm test
 ```
 
 Use PYTHON to select the interpreter. For large exports and incremental feeds, supply one normalized JSON record per line with op=upsert or op=delete. Deletions require only the local id and are scoped to the specified dataset. Include changed parent geometries when node coordinates change. Serialize imports per source. The importer commits every 500 records, so earlier chunks remain if a later one fails. Replay the file in order after correcting the input. Identical records skip inference. A fresh snapshot will not implicitly remove missing records. Use explicit tombstones or import under a new source and switch clients after validation.
+
+## Local multilingual model and business search
+
+Use the optional multilingual E5 small int8 ONNX model for cross-language retrieval. The following example extracts only data files from a third-party model package. The runtime checks both SHA-256 digests and adds query and passage prefixes. Run from v2 in a POSIX shell.
+
+```sh
+mkdir -p models/e5
+npm pack --ignore-scripts dsh-plugin-discover-model@0.1.0
+tar -xzf dsh-plugin-discover-model-0.1.0.tgz -C models/e5 --strip-components=1 package/tokenizer.json package/model_quantized.onnx
+export E5_DIR="$PWD/models/e5"
+export PLACES_DB=multilingual.sqlite
+npm run demo
+```
+
+Reimport all sources when switching models. Vectors from another model are excluded from semantic ranking. They can still match keywords. The E5 threshold of 0.80 is a starting point for evaluation. Use semantic mode to test raw queries without dictionary expansion.
+
+```sh
+curl "http://127.0.0.1:3100/v2/search?q=dawai+ki+dukaan&mode=semantic&lon=80.2338&lat=13.0424&radius=2000&always=true&category=pharmacy"
+```
+
+Radius is in metres. Supply all three parameters together. PostGIS uses geography and the SQLite demo uses Turf spherical calculations. Area and category are case-insensitive exact filters. Only explicit 24/7 or 24 hours values qualify for always=true. wifi=true requires a wifi field set to yes, true or wlan, or an internet_access field set to wlan. Missing evidence never passes either filter. These filters are API parameters. The engine does not infer opening hours or user coordinates from free text.

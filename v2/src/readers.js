@@ -71,6 +71,7 @@ export async function* osmExtract(file) {
     for (const key of [
       'description',
       'opening_hours',
+      'internet_access',
       'addr:street',
       'addr:city',
       'name:en',

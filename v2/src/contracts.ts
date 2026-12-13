@@ -5,7 +5,11 @@ export type Feature = {
   geometry: { type: string; coordinates: unknown };
   score?: number;
 };
-export type Encoder = { version: string; encode(text: string): Promise<Float32Array> };
+export type Encoder = {
+  version: string;
+  threshold?: number;
+  encode(text: string, kind?: 'passage' | 'query'): Promise<Float32Array>;
+};
 export type Put = (
   feature: Feature,
   text: string,
@@ -19,6 +23,8 @@ export type Work<T> = (
 ) => Promise<T>;
 export type Writer = { transaction<T>(work: Work<T>): Promise<T> };
 export type RequestPlan = {
+  filters: import('./filters.ts').BusinessFilters;
+  threshold: number;
   source: string | null;
   box?: number[];
   q: string;

@@ -1,3 +1,4 @@
+import { eligible, filters, InputError } from './filters.ts';
 import type { Feature, Encoder, Writer, Reader, Collection } from './contracts.ts';
 type Change = Entry | { op: 'delete'; id: string | number };
 type Entry = {
@@ -81,7 +82,7 @@ export async function ingest(
 }
 
 const tokens = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
-export class InputError extends Error {}
+export { InputError };
 
 // Literal token matches only. The semantic mode always runs on the raw query.
 function expand(q: string, aliases: Record<string, string>) {
@@ -120,12 +121,16 @@ export async function search(
       +bounds[1] > +bounds[3])
   )
     throw new InputError('Invalid bbox');
+  const restrict = filters(params);
+  const threshold = encoder.threshold ?? 0.25;
   const effective = mode === 'hybrid' ? expand(q, aliases) : q;
   const terms = [...new Set(tokens(effective))];
-  const query = q && mode !== 'keyword' ? await encoder.encode(effective) : null;
+  const query = q && mode !== 'keyword' ? await encoder.encode(effective, 'query') : null;
   if ('rank' in reader)
     return reader.rank({
       source: params.get('source'),
+      filters: restrict,
+      threshold,
       box: bounds?.map(Number),
       q,
       effective,
@@ -137,11 +142,12 @@ export async function search(
   const results = [];
   for (const row of reader.candidates(params.get('source'), bounds?.map(Number))) {
     const { feature, text, vector, version } = row;
-    if (query && version !== encoder.version) throw Error('Reindex with current encoder');
+    if (!eligible(feature, restrict)) continue;
+    const compatible = query && version === encoder.version;
     const words = new Set(tokens(text));
     const lexical = terms.length ? terms.filter((t) => words.has(t)).length / terms.length : 0;
-    const cosine = query ? vector.reduce((s, x, i) => s + x * query[i], 0) : 0;
-    if (q && (mode === 'semantic' ? cosine < 0.25 : !lexical && cosine < 0.25)) continue;
+    const cosine = compatible ? vector.reduce((s, x, i) => s + x * query[i], 0) : 0;
+    if (q && (mode === 'semantic' ? cosine < threshold : !lexical && cosine < threshold)) continue;
     const exact = q && feature.properties.name.toLowerCase() === q.toLowerCase();
     const score =
       mode === 'semantic' ? cosine : (exact ? 2 : 0) + lexical + (mode === 'hybrid' ? cosine : 0);
