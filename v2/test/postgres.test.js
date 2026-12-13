@@ -27,6 +27,7 @@ test('PostGIS + pgvector integration', async (t) => {
     ingest('local', mappedBatch('examples/places.pb', 'examples/places.json'), db, model);
   await load();
   await load();
+  assert.equal((await db.tileFeatures([80.23, 13.04, 80.24, 13.05], 50)).length, 1);
   assert.equal((await find({})).matched, 6);
   assert.equal(
     (

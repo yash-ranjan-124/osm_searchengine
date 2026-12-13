@@ -60,6 +60,14 @@ export function sqlite(path) {
         throw err;
       }
     },
+    tileFeatures(box, limit) {
+      return db
+        .prepare(
+          'SELECT feature FROM places WHERE east>=? AND north>=? AND west<=? AND south<=? ORDER BY id LIMIT ?',
+        )
+        .all(...box, limit)
+        .map((r) => JSON.parse(r.feature));
+    },
     *candidates(source = null, box = [-180, -90, 180, 90]) {
       for (const row of select.iterate(source, source, ...box)) {
         yield {

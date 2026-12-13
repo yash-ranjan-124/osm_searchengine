@@ -132,3 +132,11 @@ curl "http://127.0.0.1:3100/v2/search?q=dawai+ki+dukaan&mode=semantic&lon=80.233
 ```
 
 Radius is in metres. Supply all three parameters together. PostGIS uses geography and the SQLite demo uses Turf spherical calculations. Area and category are case-insensitive exact filters. Only explicit 24/7 or 24 hours values qualify for always=true. wifi=true requires a wifi field set to yes, true or wlan, or an internet_access field set to wlan. Missing evidence never passes either filter. These filters are API parameters. The engine does not infer opening hours or user coordinates from free text.
+
+## Self-hosted maps
+
+Open [/vector](http://127.0.0.1:3100/vector) for MapLibre or [the home page](http://127.0.0.1:3100/) for Leaflet. Both use the same search API. In MapLibre the grey background points, paths and areas come from local vector tiles. Green features are current search results. Pan before applying a radius to change the search centre.
+
+- GET /v2/tiles/{z}/{x}/{y}.pbf returns the places layer in MVT format. Zoom 0–18, at most 5,000 features by ID per tile before clipping, 30 seconds of local browser caching. Tiles are a display sample. Query the search API for ranked records.
+- To add your own street background, set XYZ_DIR to a trusted directory of licensed 256px XYZ PNG tiles laid out as z/x/y.png. Both maps load them locally. Bring your own basemap files and update attribution if your source requires it. There is no background download job.
+- All imported sources are visible to users of this instance. Source filters control search results only. Use separate instances for separate audiences.
